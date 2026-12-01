@@ -314,7 +314,7 @@ a.homelogo { display:inline-flex; line-height:0; } a.homelogo:hover { opacity:.8
   </div>
   </div>
 </main>
-<footer class="credit"><div class="frow"><p class="disc">Unofficial tool, not affiliated with or endorsed by Akai Professional. Akai is a trade mark of inMusic Brands. Works in Chrome and Edge, which support Web MIDI.</p><p class="line"><a class="kofi" href="https://ko-fi.com/optfx">Support OPT-FX on Ko-fi</a><span class="sep">·</span><a class="kofi home" href="https://opt-fx.com/" target="_blank" rel="noopener" title="All the OPT-FX apps">More apps at opt-fx.com</a><span class="sep">·</span><span>Made by OPT</span><span class="ver" title="Build 152">v0.2</span><a class="homelogo" href="https://opt-fx.com/" target="_blank" rel="noopener" title="OPT-FX home" aria-label="OPT-FX home"><svg viewBox="0 0 400 400" role="img" aria-label="OPT logo: a striped sun"><defs><mask id="sunmask2"><rect width="400" height="400" fill="#fff"/><rect y="224" width="400" height="8"/><rect y="262" width="400" height="13"/><rect y="302" width="400" height="18"/><rect y="344" width="400" height="24"/></mask></defs><circle cx="200" cy="200" r="196" fill="#FF8A1F" mask="url(#sunmask2)"/></svg></a></p></div></footer>
+<footer class="credit"><div class="frow"><p class="disc">Unofficial tool, not affiliated with or endorsed by Akai Professional. Akai is a trade mark of inMusic Brands. Works in Chrome and Edge, which support Web MIDI.</p><p class="line"><a class="kofi" href="https://ko-fi.com/optfx">Support OPT-FX on Ko-fi</a><span class="sep">·</span><a class="kofi home" href="https://opt-fx.com/" target="_blank" rel="noopener" title="All the OPT-FX apps">More apps at opt-fx.com</a><span class="sep">·</span><span>Made by OPT</span><span class="ver" title="Build 159">v1.0</span><a class="homelogo" href="https://opt-fx.com/" target="_blank" rel="noopener" title="OPT-FX home" aria-label="OPT-FX home"><svg viewBox="0 0 400 400" role="img" aria-label="OPT logo: a striped sun"><defs><mask id="sunmask2"><rect width="400" height="400" fill="#fff"/><rect y="224" width="400" height="8"/><rect y="262" width="400" height="13"/><rect y="302" width="400" height="18"/><rect y="344" width="400" height="24"/></mask></defs><circle cx="200" cy="200" r="196" fill="#FF8A1F" mask="url(#sunmask2)"/></svg></a></p></div></footer>
 <script>
 // ---------- App: offline use, install offer, window size, update note ----------
 try {
@@ -385,13 +385,6 @@ try {
         if (Math.abs(w - outerWidth) > 10 || Math.abs(h - outerHeight) > 10) resizeTo(w, h);
       }, 100));
     }
-  } catch (e) {}
-  // Update note in the log, once per new build.
-  try {
-    const ver = document.querySelector('footer .ver'), build = (ver.title.match(/\d+/) || [''])[0];
-    const seen = localStorage.getItem('s612_build');
-    localStorage.setItem('s612_build', build);
-    if (seen && seen !== build) say(`Updated to ${ver.textContent} (build ${build}).`);
   } catch (e) {}
 })();
 </script>
@@ -924,6 +917,97 @@ function importOffbeat(D, se, rawAt, rough) {
   if (settings[11] > settings[25] && !((settings[5] | settings[6]) & 32)) settings[11] = Math.max(130, settings[25] - 1 - settings[13]);
   return { words, settings };
 }
+
+// src/s700.js
+var BLOCK_BYTES = 49348;
+var DISK_SAMPLES = 32768;
+var SYNC = 22;
+var MARKER = 165;
+var TABLE = 512;
+var TEXT = "S700 FORMAT 0.00";
+function crc16(b, from = 0, to = b.length) {
+  let crc = 0;
+  for (let i = from; i < to; i++) {
+    crc ^= b[i];
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? crc >>> 1 ^ 40961 : crc >>> 1;
+  }
+  return crc;
+}
+function mfmCells(bytes, prev = 0) {
+  const out2 = new Uint8Array(bytes.length * 16);
+  let last = prev;
+  for (let i = 0; i < bytes.length; i++) for (let k = 0; k < 8; k++) {
+    const bit = bytes[i] >> k & 1;
+    out2[i * 16 + 2 * k] = bit === 0 && last === 0 ? 1 : 0;
+    out2[i * 16 + 2 * k + 1] = bit;
+    last = bit;
+  }
+  return out2;
+}
+var SYNC_CELLS2 = mfmCells([...new Array(7).fill(SYNC), MARKER]).subarray(1);
+function trackCells(img) {
+  if (img.length < TABLE + 16 || img[3] !== 81 || img[4] !== 68) return null;
+  const v = new DataView(img.buffer, img.byteOffset, img.byteLength), off = v.getUint32(TABLE, true);
+  const len = Math.min(v.getUint32(TABLE + 4, true), img.length - off);
+  if (off < TABLE + 16 || len <= 0) return null;
+  const c = new Uint8Array(len * 8);
+  for (let i = 0; i < len; i++) {
+    const b = img[off + i];
+    for (let k = 0; k < 8; k++) c[i * 8 + k] = b >> k & 1;
+  }
+  return c;
+}
+function findBlocks(c) {
+  const out2 = [], n = SYNC_CELLS2.length;
+  for (let p = 1; p + n <= c.length; p++) {
+    if (c[p] !== SYNC_CELLS2[0]) continue;
+    let k = 1;
+    while (k < n && c[p + k] === SYNC_CELLS2[k]) k++;
+    if (k === n) out2.push(p - 1);
+  }
+  return out2;
+}
+function bytesAt(c, at, count) {
+  const n = Math.max(0, Math.min(count, Math.floor((c.length - at) / 16))), o = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    let v = 0;
+    for (let k = 0; k < 8; k++) v |= c[at + i * 16 + 2 * k + 1] << k;
+    o[i] = v;
+  }
+  return o;
+}
+function readS700(img) {
+  const c = trackCells(img);
+  if (!c) return null;
+  const blocks = findBlocks(c).map((at) => bytesAt(c, at, BLOCK_BYTES)).filter((b2) => b2.length === BLOCK_BYTES && String.fromCharCode(...b2.subarray(8, 8 + TEXT.length)) === TEXT);
+  if (!blocks.length) return null;
+  const good = blocks.findIndex((b2) => crc16(b2, 7) === 0), b = blocks[Math.max(0, good)];
+  const p = 40 + 128, w = (i) => b[p + i] | b[p + i + 1] << 8, sgn = (v) => v > 127 ? v - 256 : v;
+  const samples = new Int16Array(DISK_SAMPLES);
+  for (let i = 0; i < DISK_SAMPLES; i++) {
+    const two = b[194 + (i >> 1)], low = i & 1 ? two >> 4 : two & 15;
+    samples[i] = (b[194 + 16384 + i] << 4 | low) - 2048;
+  }
+  const bandwidth = b[p + 19];
+  return {
+    samples,
+    scan: b[p],
+    start: w(1),
+    end: w(5),
+    loop: w(7),
+    bandwidth,
+    rate: bandwidthRate(bandwidth),
+    reversed: b[p + 20] !== 0,
+    lfo: { speed: b[p + 11], depth: b[p + 12], delay: b[p + 13] },
+    filter: b[p + 14],
+    release: b[p + 15],
+    loudness: b[p + 16],
+    fineTune: sgn(b[p + 17]),
+    recordPitch: b[p + 18],
+    crcOk: good >= 0
+  };
+}
+var bandwidthRate = (code) => 26400 * 2 ** ((code - 69) / 12);
 
 // src/library.js
 var INDEX = "s612-library.json";
@@ -1786,6 +1870,20 @@ function prepare2() {
     loopAuto = true;
     loopFree = false;
     loopIdx = defaultLoop();
+    if (src.s700) {
+      const h = src.s700, per = perWord(), li = Math.round(h.loop / per), inside = li >= 0 && li < u - 1 && endIdx() - li > 550;
+      if (h.scan === 2 && inside) {
+        showMode(3);
+        loopIdx = precise ? li : snapLoop(li);
+        loopAuto = false;
+        if (loopIdx < sW) loopIdx = sW;
+      } else if (h.scan === 4 && inside) {
+        showMode(1);
+        loopIdx = precise ? li : snapLoop(li);
+        loopAuto = false;
+        if (loopIdx < sW) loopIdx = sW;
+      } else showMode(2);
+    }
     if (src.unit) {
       const s = src.unit, st = Math.max(130, s[11]), eu = Math.max(130, s[25]), absEnd = (eu - 130) * PAGE - 1;
       let ls = (s[1] << 8 | s[0]) - 33280;
@@ -1817,7 +1915,33 @@ function prepare2() {
   refresh();
   selText();
 }
+function loadS700(d, name) {
+  const a = Math.max(0, Math.min(d.start, DISK_SAMPLES - 256)), b = Math.max(a + 256, Math.min(d.end, DISK_SAMPLES));
+  const mono2 = new Float32Array(b - a);
+  for (let i = 0; i < mono2.length; i++) mono2[i] = d.samples[a + i] / 2048;
+  setInUnit(false);
+  src = { name, rate: Math.round(d.rate), mono: mono2, root: null, s700: { scan: d.scan, loop: d.loop - a } };
+  sel = null;
+  fades.i = fades.o = 0;
+  newSound = true;
+  $2("name").textContent = name;
+  showMono(false);
+  keyHold = false;
+  if (keyLocked) keyAuto = false;
+  else {
+    keyAuto = true;
+    $2("key").value = bestKey(src.mono.length / src.rate);
+  }
+  const mode = d.scan === 2 ? "looping" : d.scan === 4 ? "alternating" : d.scan === 9 ? "drum (played as one shot)" : "one shot";
+  log("info", `opened ${name} (an S700 disk): ${mono2.length} samples at ${Math.round(d.rate)} Hz (${(mono2.length / d.rate).toFixed(2)} s), ${mode}${d.crcOk ? "" : ", the disk failed its check, so the sound may be damaged"}; the S700's LFO, filter, level and key ranges are not carried over; nothing is sent until you press Send`);
+  prepare2();
+}
 function loadQD(bytes, name) {
+  const d700 = readS700(bytes);
+  if (d700) {
+    loadS700(d700, name);
+    return;
+  }
   const img = importQD(bytes);
   readWords = img.words;
   readSnap = img.settings;
@@ -2560,7 +2684,7 @@ $2("readKnobs").onclick = async () => {
     log("info", "Panel matches the sampler");
     log("detail", `Unit holds: start page ${s[11]}, end page ${s[25]}${s[11] > s[25] ? " (start past end: plays backwards)" : ""}, length ${s[13]}, loop start ${(s[1] << 8 | s[0]).toString(16)} length ${s[3] << 8 | s[2]}, mode ${s[4]}, mono/poly ${s[14] ? "mono" : "poly"}`);
     const sg = (v) => v << 24 >> 24;
-    log("detail", `Extra settings (read only): 15 = ${sg(s[15])}, 23 transpose? = ${sg(s[23])}, 28 level? = ${s[28]}, 29 = ${sg(s[29])}, 30 = ${sg(s[30])}, 31 = ${sg(s[31])}; other unmapped: 5 = ${s[5]}, 6 = ${s[6]}, 10 = ${s[10]}, 12 = ${s[12]}, 24 = ${s[24]}`);
+    log("detail", `Extra settings (read only; only the third-party OS 1.3e uses them): 15 level = ${sg(s[15])}, 23 key transpose = ${sg(s[23])}, 28 velocity to filter = ${s[28]}, 29 filter key balance = ${sg(s[29])}, 30 velocity to loudness = ${sg(s[30])}, 31 loudness key balance = ${sg(s[31])}; direction flags 5 = ${s[5]}, 6 = ${s[6]}; low bytes of start 10 = ${s[10]}, first replay length 12 = ${s[12]}, end 24 = ${s[24]}`);
   } finally {
     busy(false);
   }
@@ -3013,8 +3137,28 @@ function reshape(a, b, keep) {
   } finally {
     keepKey = false;
   }
-  const r2 = perWord(), u = prepared.used, toW = (x) => Math.round(x / r2);
+  let r2 = perWord(), u = prepared.used;
+  const toW = (x) => Math.round(x / r2);
   const wasRev = isRev();
+  if (keep && !wasRev) {
+    const pageE = Math.max(131, clampE(130 + Math.floor((u + 4) / PAGE))), B = (pageE - 130) * PAGE;
+    if (B < u) {
+      const kl = keyLocked;
+      keyLocked = true;
+      try {
+        let L = Math.ceil(B * r2);
+        edit((m) => m.slice(0, L));
+        for (let g = 0; g < 8 && prepared.used < B; g++) {
+          L++;
+          edit((m) => m.slice(0, L));
+        }
+      } finally {
+        keyLocked = kl;
+      }
+      u = prepared.used;
+      r2 = perWord();
+    }
+  }
   const sNew = keep ? wasRev ? u : 0 : toW(map(m0.s)), eNew = keep ? wasRev ? 0 : u : toW(map(m0.e));
   rev = false;
   if (precise) {
@@ -3257,6 +3401,25 @@ function auditionQd(bytes, k, on) {
   auditionStop();
   if (!on) return;
   stopListen();
+  const d700 = readS700(bytes);
+  if (d700) {
+    const a2 = Math.max(0, Math.min(d700.start, DISK_SAMPLES - 256)), b2 = Math.max(a2 + 256, Math.min(d700.end, DISK_SAMPLES)), seg2 = new Float32Array(b2 - a2);
+    for (let i = 0; i < seg2.length; i++) seg2[i] = d700.samples[a2 + i] / 2048;
+    ctx ??= new AudioContext();
+    ctx.resume?.();
+    const y2 = resample(seg2, d700.rate, ctx.sampleRate), buf2 = ctx.createBuffer(1, y2.length, ctx.sampleRate);
+    buf2.copyToChannel(y2, 0);
+    const node2 = ctx.createBufferSource();
+    node2.buffer = buf2;
+    node2.connect(ctx.destination);
+    node2.onended = () => {
+      if (auditionNode === node2) auditionNode = null;
+    };
+    node2.start();
+    auditionNode = node2;
+    window.__audition = { s700: true, rate: d700.rate, words: seg2.length };
+    return;
+  }
   const img = importQD(bytes), w = img.words, s = img.settings, sp = s[11], ep = s[25], rev2 = sp > ep, mode = s[4];
   let a = (Math.min(sp, ep) - 130) * PAGE, b = (Math.max(sp, ep) - 130) * PAGE;
   if (!(b - a >= 16) || a < 0) {
@@ -3456,6 +3619,99 @@ window.__zoom = () => ({ ...zoom });
   }
   addEventListener('load', () => setTimeout(check, 3000));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - last > 30 * 60e3) check(); });
+})();
+</script>
+<!-- What's new: shared snippet (tools/whatsnew-snippet.html in s950rx-working). Edit the JSON block per release. -->
+<script id="whatsnew-data" type="application/json" data-app="S612rx" data-key="s612_whatsnew" data-legacy="s612_build" data-accent="#c9a45c">
+[
+  {
+    "build": 159,
+    "version": "v1.0",
+    "date": "30 Nov 2026",
+    "items": [
+      "S612rx is now version 1.0. The app was renamed from S612 transfer, and it can be installed and updates itself.",
+      "Open Quick Disk images from an S700 or X7000 and send their samples to the S612.",
+      "Crop no longer leaves a short piece of audio after End.",
+      "Invert polarity is available among the edit tools.",
+      "This What's new panel appears the first time a new version opens. It is always available from the version label at the bottom."
+    ]
+  },
+  {
+    "build": 158,
+    "version": "v0.2",
+    "date": "30 Nov 2026",
+    "items": [
+      "A What's new panel now appears the first time a new version opens."
+    ]
+  }
+]
+</script>
+<script>
+// What's new on update (shared by the OPT apps). Shows the entries newer than the build last seen, once, on the first
+// launch of a new build. Says nothing on a first install. A "What's new" link beside the version label reopens the list.
+(function () {
+  const data = document.getElementById('whatsnew-data');
+  const ver = document.querySelector('.ver');
+  if (!data || !ver) return;
+  let entries = [];
+  try { entries = JSON.parse(data.textContent).sort((a, b) => b.build - a.build); } catch (e) { return; }
+  const app = data.dataset.app || 'this app', key = data.dataset.key, legacy = data.dataset.legacy, accent = data.dataset.accent || '#d8cca6';
+  const build = Number((ver.title.match(/\d+/) || [0])[0]);
+  if (!build) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .wn-link { color: inherit; opacity: .6; text-decoration: none; cursor: pointer; background: none; border: 0; font: inherit; letter-spacing: inherit; padding: 0; }
+    .wn-link:hover { opacity: 1; text-decoration: underline; }
+    dialog.wn { max-width: min(520px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 48px)); overflow: auto; padding: 22px 26px 18px; background: #1c1d20; color: #e9e6dd;
+      border: 1px solid #3b3d41; border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); font: 13px/1.5 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+    dialog.wn::backdrop { background: rgba(0,0,0,.55); }
+    dialog.wn h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; color: ${accent}; letter-spacing: .02em; }
+    dialog.wn h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #9c9a92; }
+    dialog.wn h3 span { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 8px; }
+    dialog.wn ul { margin: 0; padding-left: 18px; }
+    dialog.wn li { margin: 0 0 5px; }
+    dialog.wn .wn-ok { margin-top: 18px; display: block; margin-left: auto; padding: 6px 18px; background: #2d2f33; color: #e9e6dd; border: 1px solid #4a4d52; border-radius: 6px; font: inherit; cursor: pointer; }
+    dialog.wn .wn-ok:hover { border-color: ${accent}; }`;
+  document.head.append(style);
+
+  function open(list, fresh) {
+    const d = document.createElement('dialog');
+    d.className = 'wn';
+    const h = document.createElement('h2');
+    h.textContent = fresh ? `${app} has been updated` : `What's new in ${app}`;
+    d.append(h);
+    for (const e of list) {
+      const t = document.createElement('h3');
+      t.textContent = e.version || `Build ${e.build}`;
+      if (e.date) { const s = document.createElement('span'); s.textContent = e.date; t.append(s); }
+      const ul = document.createElement('ul');
+      for (const it of e.items || []) { const li = document.createElement('li'); li.textContent = it; ul.append(li); }
+      d.append(t, ul);
+    }
+    const ok = document.createElement('button');
+    ok.className = 'wn-ok'; ok.textContent = 'Got it'; ok.onclick = () => d.close();
+    d.append(ok);
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+
+  const link = document.createElement('button');
+  link.type = 'button'; link.className = 'wn-link'; link.textContent = "What's new";
+  link.title = 'What changed in each release';
+  link.onclick = () => open(entries.slice(0, 8), false);
+  ver.after(link);
+
+  try {
+    let seen = Number(localStorage.getItem(key)) || Number(localStorage.getItem(legacy)) || 0;
+    localStorage.setItem(key, String(build));
+    if (legacy) localStorage.setItem(legacy, String(build));
+    if (seen && seen < build) {
+      const fresh = entries.filter((e) => e.build > seen && e.build <= build);
+      if (fresh.length) setTimeout(() => open(fresh, true), 600);
+    }
+  } catch (e) {}
 })();
 </script>
 </body>
