@@ -75,7 +75,7 @@ The **Library** panel works on a folder of `.QD` files on your computer (the bro
 - **Audition (hold)** plays a sound without opening it. Open puts it in the editor. **Send to sampler** sends it straight from the list.
 - **Save to library**, **Fetch from sampler**, **Import files**, **Export all**, with names, tags and notes you can filter on.
 
-The tool reads S612 sound images in the layouts found in the wild, including ones with the loop start outside Start..End and reversed sounds. A `.QD` from another machine, such as an Akai S700 disk, is not an S612 sound and is refused with a message.
+The tool reads S612 sound images in the layouts found in the wild, including ones with the loop start outside Start..End and reversed sounds. An Akai S700 or X7000 `.QD` is also opened (the tool reads those disks with its own reader). The sound comes in with its loop and mode, and because the S612 only plays 4 to 32 kHz it is resampled to the Rate key that fits it best. The S700's key ranges, program data and its other settings are not used. A `.QD` from any other machine is refused with a message.
 
 ## Other things worth knowing
 
